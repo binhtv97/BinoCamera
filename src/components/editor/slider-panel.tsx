@@ -23,8 +23,14 @@ import { ADJUSTMENT_RANGES, DEFAULT_ADJUSTMENTS } from '../../constants/defaults
 import { COLORS, SPACING } from '../../constants/theme';
 import { AdjustmentSlider } from './adjustment-slider';
 import { SliderGroup } from './slider-group';
+import { SplitTonePanel } from './split-tone-panel';
+import { HslPanel } from './hsl-panel';
+import { ToneCurveEditor } from './tone-curve-editor';
 
-type Key = keyof ImageAdjustments;
+// Legacy 10-knob keys only — v1.3 split-tone / HSL / curves use bespoke panels.
+type Key =
+  | 'brightness' | 'contrast' | 'saturation' | 'temperature' | 'tint'
+  | 'highlights' | 'shadows' | 'fade' | 'grain' | 'vignette';
 
 interface SliderDef {
   key: Key;
@@ -53,15 +59,29 @@ const EFFECTS: SliderDef[] = [
 interface Props {
   adjustments: ImageAdjustments;
   /** Throttled live preview update during gesture drag (no history). */
-  onLiveAdjust: (key: Key, value: number) => void;
+  onLiveAdjust: (key: keyof ImageAdjustments, value: number) => void;
   /** Final commit on gesture end (records in history). */
-  onCommitAdjust: (key: Key, value: number) => void;
+  onCommitAdjust: (key: keyof ImageAdjustments, value: number) => void;
+  /**
+   * Commit a whole array-shaped adjustment (HSL bands, tone curve). One call
+   * per gesture-end so history records one undoable step.
+   */
+  onCommitArray?: (
+    key: 'hslHueShifts' | 'hslSaturations' | 'hslLuminances',
+    value: number[],
+  ) => void;
+  /** Commit the tone curve (4 anchors). */
+  onCommitToneCurve?: (
+    value: Array<{ input: number; output: number }>,
+  ) => void;
 }
 
 export function SliderPanel({
   adjustments,
   onLiveAdjust,
   onCommitAdjust,
+  onCommitArray,
+  onCommitToneCurve,
 }: Props): React.ReactElement {
   return (
     <ScrollView
@@ -82,6 +102,36 @@ export function SliderPanel({
       <SliderGroup title="Effects">
         {EFFECTS.map((s) => renderSlider(s, adjustments, onLiveAdjust, onCommitAdjust))}
       </SliderGroup>
+      <View style={styles.divider} />
+      <SliderGroup title="Split Toning" defaultExpanded={false}>
+        <SplitTonePanel
+          adjustments={adjustments}
+          onLive={onLiveAdjust}
+          onCommit={onCommitAdjust}
+        />
+      </SliderGroup>
+      {onCommitArray != null && (
+        <>
+          <View style={styles.divider} />
+          <SliderGroup title="HSL" defaultExpanded={false}>
+            <HslPanel
+              adjustments={adjustments}
+              onCommitArray={onCommitArray}
+            />
+          </SliderGroup>
+        </>
+      )}
+      {onCommitToneCurve != null && (
+        <>
+          <View style={styles.divider} />
+          <SliderGroup title="Curves" defaultExpanded={false}>
+            <ToneCurveEditor
+              value={adjustments.toneCurve}
+              onCommit={onCommitToneCurve}
+            />
+          </SliderGroup>
+        </>
+      )}
     </ScrollView>
   );
 }
@@ -89,16 +139,20 @@ export function SliderPanel({
 function renderSlider(
   def: SliderDef,
   adjustments: ImageAdjustments,
-  onLive: (key: Key, value: number) => void,
-  onCommit: (key: Key, value: number) => void,
+  onLive: (key: keyof ImageAdjustments, value: number) => void,
+  onCommit: (key: keyof ImageAdjustments, value: number) => void,
 ): React.ReactElement {
   const range = ADJUSTMENT_RANGES[def.key];
+  // def.key is one of the legacy 10-knob scalar fields → both adjustments[]
+  // and DEFAULT_ADJUSTMENTS[] always return numbers here.
+  const value = adjustments[def.key] as number;
+  const def0 = DEFAULT_ADJUSTMENTS[def.key] as number;
   return (
     <AdjustmentSlider
       key={def.key}
       label={def.label}
-      value={adjustments[def.key]}
-      defaultValue={DEFAULT_ADJUSTMENTS[def.key]}
+      value={value}
+      defaultValue={def0}
       min={range.min}
       max={range.max}
       onValueChange={(v) => onLive(def.key, v)}

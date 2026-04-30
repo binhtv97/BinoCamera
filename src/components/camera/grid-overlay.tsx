@@ -22,18 +22,19 @@ export function GridOverlay({ visible }: Props): React.ReactElement | null {
   const { width: w, height: h } = useWindowDimensions();
 
   const path = React.useMemo(() => {
-    const p = Skia.Path.Make();
+    // Skia 2.x: PathBuilder is the non-deprecated builder API.
+    const b = Skia.PathBuilder.Make();
     // Verticals
-    p.moveTo(w / 3, 0);
-    p.lineTo(w / 3, h);
-    p.moveTo((2 * w) / 3, 0);
-    p.lineTo((2 * w) / 3, h);
+    b.moveTo(w / 3, 0);
+    b.lineTo(w / 3, h);
+    b.moveTo((2 * w) / 3, 0);
+    b.lineTo((2 * w) / 3, h);
     // Horizontals
-    p.moveTo(0, h / 3);
-    p.lineTo(w, h / 3);
-    p.moveTo(0, (2 * h) / 3);
-    p.lineTo(w, (2 * h) / 3);
-    return p;
+    b.moveTo(0, h / 3);
+    b.lineTo(w, h / 3);
+    b.moveTo(0, (2 * h) / 3);
+    b.lineTo(w, (2 * h) / 3);
+    return b.detach();
   }, [w, h]);
 
   if (!visible) return null;

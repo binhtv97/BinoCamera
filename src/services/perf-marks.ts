@@ -71,6 +71,12 @@ export const MARKS = {
   RECORDING_START:  'video.recording.start',
   RECORDING_STOP:   'video.recording.stop',
   VIDEO_SAVED:      'video.saved',
+
+  // v2.4 native-grading marks. VIDEO_PROCESS_START fires when the native
+  // AVFoundation pipeline begins; VIDEO_PROCESS_END when the graded MP4 has
+  // been written. Difference = wall-clock time the user waits in 'processing'.
+  VIDEO_PROCESS_START: 'video.process.start',
+  VIDEO_PROCESS_END:   'video.process.end',
 } as const;
 
 export type MarkName = (typeof MARKS)[keyof typeof MARKS];

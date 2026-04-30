@@ -98,7 +98,37 @@ export function CameraScreen(): React.ReactElement {
   // v2.1 — mic permission + recorder. Audio only enabled if mic granted;
   // otherwise we record silent video.
   const mic = useMicPermission();
-  const recorder = useCameraRecorder({ micGranted: mic.granted });
+  // v2.4 — pass active preset adjustments so the recorder can bake them into
+  // the final MP4 via the native AVFoundation grade pipeline. Snapshotting
+  // happens inside the hook (at startRecording time) — see use-camera-recorder.ts header.
+  const recorder = useCameraRecorder({
+    micGranted: mic.granted,
+    adjustments: selectedPreset.adjustments,
+  });
+
+  // Eagerly request mic permission once camera is live + user enters video
+  // mode. iOS 26 fails AVCaptureSession config (`!pri`) if a video output is
+  // attached before mic perm is granted, so we MUST resolve mic before we
+  // include `recorder.videoOutput` in the SkiaCamera outputs array.
+  React.useEffect(() => {
+    if (stage !== 'live') return;
+    if (controls.captureMode !== 'video') return;
+    if (mic.granted) return;
+    if (!mic.canRequestPermission) return;
+    mic.requestPermission().catch(() => {});
+  }, [stage, controls.captureMode, mic]);
+
+  // Build outputs array: photoOutput always; videoOutput attached as soon as
+  // mic permission is granted (one-time session reconfigure that moment),
+  // then stays attached regardless of captureMode. Toggling photo↔video no
+  // longer reconfigures the session — no black flicker on toggle. The first
+  // grant still has a small flicker because iOS must rebuild the session to
+  // include audio; that's a one-time cost per app session.
+  const cameraOutputs = React.useMemo(() => {
+    return mic.granted
+      ? [capture.photoOutput, recorder.videoOutput]
+      : [capture.photoOutput];
+  }, [mic.granted, capture.photoOutput, recorder.videoOutput]);
 
   // Continuous torch — imperative call when state changes (SkiaCamera has
   // no torchMode prop; only the regular <Camera> view exposes it).
@@ -160,7 +190,7 @@ export function CameraScreen(): React.ReactElement {
     if (recorder.recordingState === 'recording') {
       recorder.stopRecording();
     }
-    // 'stopping' / 'saving' — already in flight, ignore.
+    // 'stopping' / 'processing' / 'saving' — already in flight, ignore.
   }, [
     controls.captureMode,
     controls.flashMode,
@@ -195,7 +225,7 @@ export function CameraScreen(): React.ReactElement {
         device={device}
         position={controls.position}
         cameraRef={cameraRef}
-        outputs={[capture.photoOutput, recorder.videoOutput]}
+        outputs={cameraOutputs}
         frameProcessor={frameProcessor}
         presets={filteredPresets}
         selectedPreset={selectedPreset}
@@ -213,6 +243,7 @@ export function CameraScreen(): React.ReactElement {
         onSetCaptureMode={controls.setCaptureMode}
         recordingState={recorder.recordingState}
         elapsedMs={recorder.elapsedMs}
+        processProgress={recorder.processProgress}
         flashMode={controls.flashMode}
         gridVisible={controls.gridVisible}
         focusPoint={controls.focusPoint}

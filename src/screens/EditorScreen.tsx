@@ -92,7 +92,28 @@ export function EditorScreen() {
 
   const handleCommitAdjust = useCallback(
     (key: keyof ImageAdjustments, value: number) => {
+      setAdjustment(key, value as ImageAdjustments[typeof key]);
+    },
+    [setAdjustment],
+  );
+
+  // v1.3 array-shaped commits (HSL bands, Tone Curve). One callback per
+  // gesture end so undo/redo records exactly one history entry per drag.
+  const handleCommitHslArray = useCallback(
+    (
+      key: 'hslHueShifts' | 'hslSaturations' | 'hslLuminances',
+      value: number[],
+    ) => {
+      setLiveAdjustments((prev) => ({ ...prev, [key]: value }));
       setAdjustment(key, value);
+    },
+    [setAdjustment],
+  );
+
+  const handleCommitToneCurve = useCallback(
+    (value: Array<{ input: number; output: number }>) => {
+      setLiveAdjustments((prev) => ({ ...prev, toneCurve: value }));
+      setAdjustment('toneCurve', value);
     },
     [setAdjustment],
   );
@@ -174,6 +195,8 @@ export function EditorScreen() {
         adjustments={liveAdjustments}
         onLiveAdjust={handleLiveAdjust}
         onCommitAdjust={handleCommitAdjust}
+        onCommitArray={handleCommitHslArray}
+        onCommitToneCurve={handleCommitToneCurve}
       />
 
       <View style={styles.bottomBar}>

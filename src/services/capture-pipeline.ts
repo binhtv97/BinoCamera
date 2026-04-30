@@ -11,10 +11,16 @@
 // composes them around the perf marks, single-flight guard, and React state.
 
 import { File, Paths } from 'expo-file-system';
-import { ImageFormat, Skia, type SkImage } from '@shopify/react-native-skia';
+import {
+  ImageFormat,
+  Skia,
+  type SkImage,
+} from '@shopify/react-native-skia';
 import { mark, MARKS } from './perf-marks';
 import { applyExifPolicy, GRADED_JPEG_QUALITY } from './exif-policy';
 import type { ExifPolicyMode } from './exif-pipeline';
+import type { ImageAdjustments } from '../types';
+import { getColorImageFilterFromGrade } from './color-shader';
 
 function toFileUri(path: string): string {
   return path.startsWith('file://') ? path : `file://${path}`;
@@ -25,15 +31,20 @@ export interface GradedResult {
 }
 
 /**
- * Decode the raw JPEG, apply the ColorMatrix on an offscreen Skia surface,
+ * Decode the raw JPEG, apply the v1.3 color pipeline (ColorMatrix + Tone Curve
+ * + HSL + Split Toning) via a SkSL runtime shader on an offscreen Skia surface,
  * encode to JPEG bytes at `quality` (Skia 0-100), and write to a temp file.
  *
- * Throws on decode/surface allocation failure. Caller disposes nothing —
+ * Accepts EITHER the full `ImageAdjustments` (editor path — exercises every
+ * v1.3 stage) OR a flat 20-element ColorMatrix (legacy camera path — only the
+ * matrix stage runs, all other stages identity). Both keep R3 invariant.
+ *
+ * Throws on decode/surface/effect allocation failure. Caller disposes nothing —
  * all intermediates dispose internally.
  */
 export async function gradeAndEncodeJpeg(
   rawJpegUri: string,
-  matrix: readonly number[],
+  grade: ImageAdjustments | readonly number[],
   qualityOverride?: number,
 ): Promise<GradedResult> {
   let skImage: SkImage | undefined;
@@ -51,9 +62,16 @@ export async function gradeAndEncodeJpeg(
     const surface = Skia.Surface.MakeOffscreen(skImage.width(), skImage.height());
     if (surface == null) throw new Error('Failed to allocate offscreen Skia surface');
     const canvas = surface.getCanvas();
-    const cf = Skia.ColorFilter.MakeMatrix(matrix as number[]);
+
+    // Apply the v1.3 color pipeline as an SkImageFilter on the paint. This
+    // composes the same way `<ColorMatrix>` does (paint-attached filter) and
+    // is the v2.6.2-correct alternative to `effect.makeColorFilter()` (not
+    // exposed on the JSI bridge — see color-shader.ts for details). Drawing
+    // the decoded image with this paint applies the full pipeline:
+    // ColorMatrix → Tone Curve → HSL → Split Toning.
+    const filter = getColorImageFilterFromGrade(grade);
     const paint = Skia.Paint();
-    paint.setColorFilter(cf);
+    paint.setImageFilter(filter);
     canvas.drawImage(skImage, 0, 0, paint);
     surface.flush();
     mark(MARKS.DRAW_END);

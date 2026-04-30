@@ -9,6 +9,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { FILM_PRESETS } from '../constants/presets';
+import { DEFAULT_ADJUSTMENTS } from '../constants/defaults';
 import {
   loadFavorites,
   saveFavorites,
@@ -17,6 +18,16 @@ import {
   deleteCustomPreset,
 } from '../services/preset-storage';
 import type { FilmPreset } from '../types';
+
+// v1.3 — schema migration for previously-stored custom presets that pre-date
+// Split Toning / HSL / Tone Curve fields. Spread defaults under the stored
+// adjustments so missing fields hydrate to identity.
+function hydratePreset(p: FilmPreset): FilmPreset {
+  return {
+    ...p,
+    adjustments: { ...DEFAULT_ADJUSTMENTS, ...p.adjustments },
+  };
+}
 
 export interface UsePresets {
   /** Builtins first, then customs. */
@@ -49,7 +60,7 @@ export function usePresets(): UsePresets {
       .then(([favs, customs]) => {
         if (cancelled) return;
         setFavorites(favs);
-        setCustomPresets(customs);
+        setCustomPresets(customs.map(hydratePreset));
         setIsReady(true);
       })
       .catch((e) => {
@@ -90,7 +101,7 @@ export function usePresets(): UsePresets {
   const saveCustom = useCallback(async (preset: FilmPreset) => {
     await saveCustomPreset(preset);
     const refreshed = await loadCustomPresets();
-    setCustomPresets(refreshed);
+    setCustomPresets(refreshed.map(hydratePreset));
   }, []);
 
   const deleteCustom = useCallback(async (presetId: string) => {

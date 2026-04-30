@@ -63,6 +63,13 @@ export const FILM_PRESETS: FilmPreset[] = [
     adjustments: { brightness: 0.05, contrast: 1.1, saturation: 0.9, temperature: -0.2, tint: 0.05, highlights: 0.15, shadows: 0.05, fade: 0.1, grain: 0.35, vignette: 0.3 },
   },
   {
+    id: 'cinematic',
+    name: 'Cinematic',
+    description: 'Filmic — cool tones, matte blacks, subtle 35mm grain',
+    thumbnail: '#4A5660',
+    adjustments: { brightness: 0.02, contrast: 1.12, saturation: 0.82, temperature: -0.1, tint: -0.05, highlights: 0.08, shadows: -0.12, fade: 0.2, grain: 0.1, vignette: 0.3 },
+  },
+  {
     id: 'ilford_hp5',
     name: 'Ilford HP5',
     description: 'Classic B&W with grain and punchy contrast',

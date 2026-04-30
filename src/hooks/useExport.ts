@@ -2,7 +2,6 @@ import { useCallback, useState } from 'react';
 import * as MediaLibrary from 'expo-media-library';
 import { File, Paths } from 'expo-file-system';
 import { ImageAdjustments } from '../types';
-import { buildColorMatrix } from '../services/colorMatrix';
 import {
   gradeAndEncodeJpeg,
   applyExifOrFallback,
@@ -45,12 +44,12 @@ export function useExport() {
         let saveCandidatePath: string;
 
         if (adjustments) {
-          // Grade pipeline: decode source → offscreen Skia surface → ColorMatrix
-          // paint → encode JPEG → write temp → EXIF round-trip → save.
-          const matrix = buildColorMatrix(adjustments);
+          // Grade pipeline: decode source → offscreen Skia surface → SkSL
+          // runtime shader (ColorMatrix + ToneCurve + HSL + SplitTone) →
+          // encode JPEG → write temp → EXIF round-trip → save.
           const graded = await gradeAndEncodeJpeg(
             uri,
-            matrix,
+            adjustments,
             settings.jpegQuality,
           );
           gradedTmpPath = graded.gradedTmpPath;

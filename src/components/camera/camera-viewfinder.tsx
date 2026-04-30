@@ -51,6 +51,8 @@ interface Props {
   onSetCaptureMode: (mode: CaptureMode) => void;
   recordingState: RecordingState;
   elapsedMs: number;
+  /** Post-process progress in [0,1]. Surfaced via the RecordingIndicator. */
+  processProgress: number;
   flashMode: FlashMode;
   torchMode: TorchMode;
   gridVisible: boolean;
@@ -70,10 +72,16 @@ interface Props {
 // 30fps per @PERF L1; v5 uses constraints[] (no v4 format/fps prop).
 const PREVIEW_CONSTRAINTS: Constraint[] = [{ fps: 30 }];
 
-// Dim + disable tap-through for chrome blocks during recording.
+// Dim + disable tap-through for chrome blocks during recording. Uses
+// StyleSheet.absoluteFill so the wrapper doesn't collapse to 0 height —
+// otherwise children with absolute `bottom: N` positioning render off-
+// screen because there's no containing block to position against.
 function DimBlock({ disabled, children }: { disabled: boolean; children: React.ReactNode }) {
   return (
-    <View style={disabled ? styles.dimmed : undefined} pointerEvents={disabled ? 'none' : 'box-none'}>
+    <View
+      style={[StyleSheet.absoluteFill, disabled ? styles.dimmed : null]}
+      pointerEvents={disabled ? 'none' : 'box-none'}
+    >
       {children}
     </View>
   );
@@ -82,9 +90,12 @@ function DimBlock({ disabled, children }: { disabled: boolean; children: React.R
 // ─── Component ───────────────────────────────────────────────────────────────
 
 export function CameraViewfinder(props: Props): React.ReactElement {
-  const { device, cameraRef, aeAfLocked, zoom, onSetFocusPoint, onSetAeAfLocked, captureMode, recordingState, elapsedMs } = props;
+  const { device, cameraRef, aeAfLocked, zoom, onSetFocusPoint, onSetAeAfLocked, captureMode, recordingState, elapsedMs, processProgress } = props;
   const isRecording = recordingState === 'recording' || recordingState === 'stopping';
-  const chromeDisabled = isRecording;
+  const isProcessing = recordingState === 'processing';
+  // Keep chrome dimmed during processing too — the user can't interact with
+  // shutter while the native grade is running and we want a coherent "busy" surface.
+  const chromeDisabled = isRecording || isProcessing;
 
   // Pinch zoom commit: dispatch native setZoom on JS thread when gesture ends.
   const handleZoomCommit = React.useCallback(
@@ -148,9 +159,16 @@ export function CameraViewfinder(props: Props): React.ReactElement {
       <ZoomLevelPill zoom={zoom} />
 
       <RecordingIndicator
-        visible={isRecording}
-        state={recordingState === 'stopping' ? 'stopping' : 'recording'}
+        visible={isRecording || isProcessing}
+        state={
+          isProcessing
+            ? 'processing'
+            : recordingState === 'stopping'
+              ? 'stopping'
+              : 'recording'
+        }
         elapsedMs={elapsedMs}
+        progress={processProgress}
       />
 
       <DimBlock disabled={chromeDisabled}>
@@ -179,7 +197,11 @@ export function CameraViewfinder(props: Props): React.ReactElement {
         <VideoShutterButton
           onPress={props.onShutterPress}
           isRecording={isRecording}
-          disabled={recordingState === 'saving' || recordingState === 'stopping'}
+          disabled={
+            recordingState === 'saving' ||
+            recordingState === 'stopping' ||
+            recordingState === 'processing'
+          }
         />
       )}
       {captureMode === 'photo' ? <LastPhotoThumb lastCaptureUri={props.lastCaptureUri} /> : null}

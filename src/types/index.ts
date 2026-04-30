@@ -11,6 +11,27 @@ export interface ImageAdjustments {
   fade: number;            // 0.0 to 1.0 (matte effect)
   grain: number;           // 0.0 to 1.0
   vignette: number;        // 0.0 to 1.0
+
+  // ─── v1.3 — Split Toning ──────────────────────────────────────────────────
+  // All optional with sensible defaults; presets that don't set them get the
+  // identity (no toning).
+  splitToneShadowHue?: number;       // 0..360 degrees
+  splitToneShadowSat?: number;       // 0..1
+  splitToneHighlightHue?: number;    // 0..360 degrees
+  splitToneHighlightSat?: number;    // 0..1
+
+  // ─── v1.3 — HSL per-band ──────────────────────────────────────────────────
+  // 8 color bands × 3 channels. Each value in -1..1. Identity = 0 across the
+  // board. Bands are: red, orange, yellow, green, aqua, blue, purple, magenta
+  // (Lightroom convention).
+  hslHueShifts?: number[];           // length 8, each -1..1 mapped to ±60° hue rotation
+  hslSaturations?: number[];         // length 8, each -1..1 mapped to 0..2 sat multiplier
+  hslLuminances?: number[];          // length 8, each -1..1 mapped to ±0.3 luminance offset
+
+  // ─── v1.3 — Tone Curve ────────────────────────────────────────────────────
+  // 4 anchor points; each is { input, output } in 0..1. Cubic-spline
+  // interpolation. Identity = [{0,0}, {0.33,0.33}, {0.66,0.66}, {1,1}].
+  toneCurve?: Array<{ input: number; output: number }>;
 }
 
 // ─── Film Preset ────────────────────────────────────────────────────────────
