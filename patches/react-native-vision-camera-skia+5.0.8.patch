@@ -1,0 +1,47 @@
+diff --git a/node_modules/react-native-vision-camera-skia/lib/views/SkiaCamera.d.ts b/node_modules/react-native-vision-camera-skia/lib/views/SkiaCamera.d.ts
+index e2a9712..6df1335 100644
+--- a/node_modules/react-native-vision-camera-skia/lib/views/SkiaCamera.d.ts
++++ b/node_modules/react-native-vision-camera-skia/lib/views/SkiaCamera.d.ts
+@@ -34,6 +34,14 @@ import { type SkiaOnFrameState } from '../render';
+  * ```
+  */
+ export interface SkiaCameraRef extends Pick<CameraController, 'resetFocus'> {
++    /**
++     * BinoCamera local patch — exposes the underlying CameraController for
++     * imperative methods not in the upstream SkiaCameraRef surface (setZoom,
++     * lockCurrentFocus, lockCurrentExposure, lockCurrentWhiteBalance,
++     * setTorchMode, setExposureBias, etc.). Available after `onStarted`
++     * fires; returns undefined before then. See patches/.
++     */
++    readonly controller: CameraController | undefined;
+     /**
+      * Focuses the Camera pipeline to the specified {@linkcode viewPoint}
+      * relative to the Camera Skia view's coordiante system,
+diff --git a/node_modules/react-native-vision-camera-skia/lib/views/SkiaCamera.js b/node_modules/react-native-vision-camera-skia/lib/views/SkiaCamera.js
+index a3595a0..b4ca108 100644
+--- a/node_modules/react-native-vision-camera-skia/lib/views/SkiaCamera.js
++++ b/node_modules/react-native-vision-camera-skia/lib/views/SkiaCamera.js
+@@ -102,6 +102,9 @@ function SkiaCameraImpl({ ref, style, outputs = [], onFrame, pixelFormat = DEFAU
+         outputs,
+     ]);
+     useImperativeHandle(ref, () => ({
++        get controller() {
++            return camera ?? undefined;
++        },
+         convertViewPointToNormalizedPoint(viewPoint) {
+             const { width, height } = canvasSize.get();
+             if (width <= 0 || height <= 0) {
+diff --git a/node_modules/react-native-vision-camera-skia/src/views/SkiaCamera.tsx b/node_modules/react-native-vision-camera-skia/src/views/SkiaCamera.tsx
+index d618123..9be3308 100644
+--- a/node_modules/react-native-vision-camera-skia/src/views/SkiaCamera.tsx
++++ b/node_modules/react-native-vision-camera-skia/src/views/SkiaCamera.tsx
+@@ -330,6 +330,9 @@ function SkiaCameraImpl({
+   ])
+ 
+   useImperativeHandle(ref, () => ({
++    get controller() {
++      return camera ?? undefined
++    },
+     convertViewPointToNormalizedPoint(viewPoint) {
+       const { width, height } = canvasSize.get()
+       if (width <= 0 || height <= 0) {
