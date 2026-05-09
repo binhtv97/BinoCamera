@@ -20,7 +20,7 @@
         "NSCameraUsageDescription": "BinoCamera needs camera access to capture photos with film filters.",
         "NSMicrophoneUsageDescription": "BinoCamera needs microphone access to record audio with your videos."
       },
-      "bundleIdentifier": "com.anonymous.BinoCamera"
+      "bundleIdentifier": "org.nativescript.HanshanApp"
     },
     "android": {
       "adaptiveIcon": {
@@ -42,9 +42,6 @@
     "web": {
       "favicon": "./assets/favicon.png"
     },
-    "plugins": [
-      "expo-image-picker",
-      "expo-media-library"
-    ]
+    "plugins": ["expo-image-picker", "expo-media-library"]
   }
 }
