@@ -9,6 +9,7 @@ import { useCallback, useRef, useState } from 'react';
 import * as MediaLibrary from 'expo-media-library';
 import {
   usePhotoOutput,
+  type CameraOrientation,
   type CameraPhotoOutput,
   type FlashMode,
 } from 'react-native-vision-camera';
@@ -20,6 +21,18 @@ import {
   cleanupCapture,
 } from '../services/capture-pipeline';
 import type { ExifPolicyMode } from '../services/exif-pipeline';
+
+// Map vision-camera's CameraOrientation to EXIF orientation values (1-8) so
+// the capture pipeline's bake transform handles all 4 device-rotation cases.
+function cameraOrientationToExif(o: CameraOrientation): number {
+  switch (o) {
+    case 'up':    return 1;
+    case 'right': return 6;
+    case 'down':  return 3;
+    case 'left':  return 8;
+    default:      return 1;
+  }
+}
 
 // T4 NOTE — Limited Library + writeOnly: the iOS Add-only sheet does NOT
 // include a "Selected Photos" option, so for writeOnly requests
@@ -104,7 +117,11 @@ export function useCameraCapture({
         { flashMode, enableShutterSound: true },
         {},
       );
+      let cameraOrientation: CameraOrientation = 'up';
       try {
+        // Capture orientation BEFORE saveToTemporaryFileAsync — the photo
+        // object exposes it directly, more reliable than parsing EXIF later.
+        cameraOrientation = photo.orientation;
         rawPhotoPath = await photo.saveToTemporaryFileAsync();
       } finally {
         photo.dispose();
@@ -112,11 +129,15 @@ export function useCameraCapture({
       mark(MARKS.TAKE_PHOTO_END);
       mark(MARKS.CAPTURE_TAKEN);
 
-      // 2-4. Decode → ColorMatrix → encode → write graded JPEG to cache.
+      // 2-4. Decode → bake orientation → ColorMatrix → encode → write
+      // graded JPEG to cache. Baking the rotation into pixels guarantees
+      // viewers that ignore EXIF (RN <Image>, Skia preview) display upright.
+      const exifOrientation = cameraOrientationToExif(cameraOrientation);
       const graded = await gradeAndEncodeJpeg(
         rawPhotoPath,
         matrixSnapshot,
         jpegQuality,
+        exifOrientation,
       );
       gradedTmpPath = graded.gradedTmpPath;
 

@@ -70,6 +70,28 @@ export async function extractExif(
 }
 
 /**
+ * Read the EXIF Orientation tag (1-8) from a JPEG. Returns 1 (normal) on any
+ * read/parse failure so callers always get a safe default.
+ *
+ * Used by the capture pipeline to bake sensor-orientation rotation into the
+ * graded pixel data — Skia's MakeImageFromEncoded does not auto-apply EXIF
+ * orientation, so without this step the graded JPEG keeps landscape sensor
+ * pixels and viewers that ignore EXIF (e.g. RN <Image>) display sideways.
+ */
+export async function extractOrientation(
+  sourceJpegPath: string,
+): Promise<number> {
+  try {
+    const exif = await extractExif(sourceJpegPath);
+    const o = exif['0th']?.[piexif.ImageIFD.Orientation];
+    if (typeof o === 'number' && o >= 1 && o <= 8) return o;
+    return 1;
+  } catch {
+    return 1;
+  }
+}
+
+/**
  * Apply the @SEC §3 policy to a parsed EXIF dictionary in place AND return
  * the same reference (callers may chain). Mutates `exif` for cheapness — the
  * dict is not shared across captures.
@@ -118,6 +140,11 @@ export function applyPolicyToExif(
   // Overwrite Software tag (provenance per @SEC §3.1) — both modes.
   if (exif['0th'] == null) exif['0th'] = {};
   exif['0th'][piexif.ImageIFD.Software] = SOFTWARE_TAG_VALUE;
+
+  // Force Orientation = 1 (normal). The capture pipeline bakes the source
+  // orientation into the graded pixels, so any non-1 tag here would cause
+  // viewers that honor EXIF to double-rotate.
+  exif['0th'][piexif.ImageIFD.Orientation] = 1;
 
   // __DEV__ verification — confirm GPS strip per §3.2.
   if (typeof __DEV__ !== 'undefined' && __DEV__) {

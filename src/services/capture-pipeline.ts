@@ -14,6 +14,7 @@ import { File, Paths } from 'expo-file-system';
 import {
   ImageFormat,
   Skia,
+  type SkCanvas,
   type SkImage,
 } from '@shopify/react-native-skia';
 import { mark, MARKS } from './perf-marks';
@@ -21,6 +22,53 @@ import { applyExifPolicy, GRADED_JPEG_QUALITY } from './exif-policy';
 import type { ExifPolicyMode } from './exif-pipeline';
 import type { ImageAdjustments } from '../types';
 import { getColorImageFilterFromGrade } from './color-shader';
+
+// Bake EXIF orientation into the canvas transform so graded pixels are
+// upright in the output JPEG. Output dimensions for cases 5–8 swap W↔H
+// (caller's responsibility — see gradeAndEncodeJpeg). Cases 2/4/5/7 are
+// mirrored variants — rare on iPhone main camera but handled for correctness.
+function applyOrientationTransform(
+  canvas: SkCanvas,
+  orientation: number,
+  w: number,
+  h: number,
+): void {
+  switch (orientation) {
+    case 1:
+      return;
+    case 2: // mirror horizontal
+      canvas.translate(w, 0);
+      canvas.scale(-1, 1);
+      return;
+    case 3: // 180°
+      canvas.translate(w, h);
+      canvas.rotate(180, 0, 0);
+      return;
+    case 4: // mirror vertical
+      canvas.translate(0, h);
+      canvas.scale(1, -1);
+      return;
+    case 5: // transpose (mirror H + 90° CW)
+      canvas.rotate(90, 0, 0);
+      canvas.scale(1, -1);
+      return;
+    case 6: // 90° CW (most common — portrait phone)
+      canvas.translate(h, 0);
+      canvas.rotate(90, 0, 0);
+      return;
+    case 7: // transverse (mirror V + 90° CW)
+      canvas.translate(h, w);
+      canvas.rotate(90, 0, 0);
+      canvas.scale(1, -1);
+      return;
+    case 8: // 90° CCW
+      canvas.translate(0, w);
+      canvas.rotate(-90, 0, 0);
+      return;
+    default:
+      return;
+  }
+}
 
 function toFileUri(path: string): string {
   return path.startsWith('file://') ? path : `file://${path}`;
@@ -46,6 +94,7 @@ export async function gradeAndEncodeJpeg(
   rawJpegUri: string,
   grade: ImageAdjustments | readonly number[],
   qualityOverride?: number,
+  orientation: number = 1,
 ): Promise<GradedResult> {
   let skImage: SkImage | undefined;
   try {
@@ -59,16 +108,34 @@ export async function gradeAndEncodeJpeg(
     mark(MARKS.CAPTURE_DECODED);
 
     mark(MARKS.DRAW_START);
-    const surface = Skia.Surface.MakeOffscreen(skImage.width(), skImage.height());
+    const sw = skImage.width();
+    const sh = skImage.height();
+    // vision-camera-skia pre-rotates pixels to match device orientation when
+    // saving — so a portrait phone yields a portrait-pixel JPEG (sw<sh) even
+    // though `photo.orientation === 'right'`. Detect that and skip baking.
+    // Bake only when source dims contradict the expected display orientation
+    // (rare path: external pipelines that hand us sensor-native landscape).
+    const wantsPortrait = orientation === 6 || orientation === 8;
+    const wantsLandscape = orientation === 1 || orientation === 3;
+    const srcIsLandscape = sw > sh;
+    const srcIsPortrait = sh > sw;
+    const alreadyOriented =
+      (wantsPortrait && srcIsPortrait) ||
+      (wantsLandscape && srcIsLandscape) ||
+      orientation < 1 || orientation > 8;
+    const effectiveOrientation = alreadyOriented ? 1 : orientation;
+    const swapDims = effectiveOrientation >= 5 && effectiveOrientation <= 8;
+    const outW = swapDims ? sh : sw;
+    const outH = swapDims ? sw : sh;
+
+    const surface = Skia.Surface.MakeOffscreen(outW, outH);
     if (surface == null) throw new Error('Failed to allocate offscreen Skia surface');
     const canvas = surface.getCanvas();
+    applyOrientationTransform(canvas, effectiveOrientation, sw, sh);
 
-    // Apply the v1.3 color pipeline as an SkImageFilter on the paint. This
-    // composes the same way `<ColorMatrix>` does (paint-attached filter) and
-    // is the v2.6.2-correct alternative to `effect.makeColorFilter()` (not
-    // exposed on the JSI bridge — see color-shader.ts for details). Drawing
-    // the decoded image with this paint applies the full pipeline:
-    // ColorMatrix → Tone Curve → HSL → Split Toning.
+    // Color filter via SkImageFilter — when no spatial transform is applied
+    // (effectiveOrientation === 1), filter and canvas don't fight. With
+    // identity transform the ImageFilter pipeline behaves as expected.
     const filter = getColorImageFilterFromGrade(grade);
     const paint = Skia.Paint();
     paint.setImageFilter(filter);
