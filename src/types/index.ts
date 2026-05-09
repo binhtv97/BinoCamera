@@ -36,11 +36,14 @@ export interface ImageAdjustments {
 
 // ─── Film Preset ────────────────────────────────────────────────────────────
 
+export type PresetCategory = 'classic' | 'bw' | 'cinema' | 'vintage' | 'pro';
+
 export interface FilmPreset {
   id: string;
   name: string;
   description: string;
   thumbnail?: string;       // optional preview color swatch hex
+  category: PresetCategory;
   adjustments: ImageAdjustments;
 }
 

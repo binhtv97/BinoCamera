@@ -25,6 +25,7 @@ import type { FilmPreset } from '../types';
 function hydratePreset(p: FilmPreset): FilmPreset {
   return {
     ...p,
+    category: p.category ?? 'classic',
     adjustments: { ...DEFAULT_ADJUSTMENTS, ...p.adjustments },
   };
 }

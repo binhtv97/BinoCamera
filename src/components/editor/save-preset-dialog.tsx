@@ -102,6 +102,7 @@ export function SavePresetDialog({
         name: trimmed,
         description: 'Custom user preset',
         thumbnail: COLORS.accent,
+        category: 'classic',
         adjustments: { ...adjustments },
       };
       await onSave(preset);
