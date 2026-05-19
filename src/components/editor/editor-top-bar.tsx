@@ -12,26 +12,34 @@ interface Props {
   canUndo: boolean;
   canRedo: boolean;
   isExporting: boolean;
+  isSharing: boolean;
   canSavePreset: boolean;
   onClose: () => void;
   onUndo: () => void;
   onRedo: () => void;
   onOpenSavePreset: () => void;
   onExport: () => void;
+  onShare: () => void;
 }
 
-export function EditorTopBar({
+// Memoised — EditorScreen re-renders ~10× per second during slider drags,
+// but this top bar's props (title / badges / canUndo / canRedo / callbacks)
+// only change on preset apply or undo/redo. All callbacks are stabilised
+// upstream via useCallback so shallow equality matches.
+export const EditorTopBar = React.memo(function EditorTopBar({
   title,
   showModifiedBadge,
   canUndo,
   canRedo,
   isExporting,
+  isSharing,
   canSavePreset,
   onClose,
   onUndo,
   onRedo,
   onOpenSavePreset,
   onExport,
+  onShare,
 }: Props): React.ReactElement {
   return (
     <View style={styles.topBar}>
@@ -91,11 +99,30 @@ export function EditorTopBar({
           </Text>
         </TouchableOpacity>
         <TouchableOpacity
+          onPress={onShare}
+          disabled={isExporting || isSharing}
+          style={styles.iconBtn}
+          accessibilityRole="button"
+          accessibilityLabel="Share photo"
+          accessibilityHint="Saves and opens the system share sheet"
+          accessibilityState={{ disabled: isExporting || isSharing }}
+        >
+          <Text
+            style={[
+              styles.btn,
+              styles.shareBtn,
+              (isExporting || isSharing) && styles.disabled,
+            ]}
+          >
+            {isSharing ? '…' : '↗'}
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
           onPress={onExport}
-          disabled={isExporting}
+          disabled={isExporting || isSharing}
           accessibilityRole="button"
           accessibilityLabel="Save photo"
-          accessibilityState={{ disabled: isExporting }}
+          accessibilityState={{ disabled: isExporting || isSharing }}
         >
           <Text style={[styles.btn, styles.saveBtn]}>
             {isExporting ? '...' : 'Lưu'}
@@ -104,7 +131,7 @@ export function EditorTopBar({
       </View>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   topBar: {
@@ -144,6 +171,12 @@ const styles = StyleSheet.create({
     color: COLORS.accent,
     fontSize: 22,
     fontWeight: '300',
+    lineHeight: 22,
+  },
+  shareBtn: {
+    color: COLORS.textPrimary,
+    fontSize: 18,
+    fontWeight: '500',
     lineHeight: 22,
   },
   right: {

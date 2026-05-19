@@ -49,6 +49,18 @@ export interface FilmPreset {
 
 // ─── App State ──────────────────────────────────────────────────────────────
 
+/**
+ * One step in the undo/redo timeline. Pairs the adjustments snapshot with
+ * which named preset (if any) those adjustments came from — without this
+ * link, undoing back across a preset apply would leave activePresetId stuck
+ * on the latest preset's id (or null) and the title bar would lie about
+ * which preset is "active".
+ */
+export interface EditorHistoryEntry {
+  adjustments: ImageAdjustments;
+  activePresetId: string | null;
+}
+
 export interface EditorState {
   originalUri: string | null;
   editedUri: string | null;
@@ -56,7 +68,7 @@ export interface EditorState {
   adjustments: ImageAdjustments;
   isComparing: boolean;
   isDirty: boolean;
-  history: ImageAdjustments[];
+  history: EditorHistoryEntry[];
   historyIndex: number;
 }
 
@@ -67,12 +79,67 @@ export type RootStackParamList = {
   // Production camera capture screen — UX wireframes states 1/2/3 (P1).
   Camera: undefined;
   Editor: { imageUri: string };
+  // v1.4 — multi-image composer (collage/canvas mode).
+  Collage: { imageUris: string[] };
   // v1.1: full settings sheet (review mode, jpeg q, exif mode, favorites).
   Settings: undefined;
   // Dev-only spike harness (camera-spike-screen.tsx). Registered in App.tsx
   // but no Home UI affordance — reach it via debug deep link / temp button.
   CameraSpike: undefined;
 };
+
+// ─── Collage (v1.4) ──────────────────────────────────────────────────────────
+//
+// Layer transform is held in Reanimated SharedValues so gesture worklets
+// can mutate it on the UI thread without React renders. The JS-side
+// CollageLayerData record holds only metadata; the SharedValue handles live
+// inside the CollageScreen state.
+//
+// Layer kinds (v1.4 phase G): `image` (photo from gallery) and `text` (user-
+// typed text OR emoji sticker — same renderer either way, sticker is just
+// short text). Future kinds (svg sticker, video) plug in via the same
+// discriminated union.
+
+export interface CollageLayerBase {
+  id: string;
+  /** Z-order; higher = drawn later (on top). */
+  zIndex: number;
+  /** Width/height in pixel units BEFORE per-layer scale. Used to compute
+   *  on-screen bounding box for chrome (delete/reorder buttons) + export math. */
+  width: number;
+  height: number;
+  /** Initial layout snapshot — used for export math + reset. */
+  initial: {
+    x: number; // center x in canvas coords
+    y: number;
+    scale: number;
+    rotation: number; // radians
+  };
+}
+
+export interface ImageLayerData extends CollageLayerBase {
+  kind: 'image';
+  uri: string;
+}
+
+export interface TextLayerData extends CollageLayerBase {
+  kind: 'text';
+  /** The string to render. For emoji stickers this is a single emoji char. */
+  text: string;
+  /** Hex color string (#RRGGBB). */
+  color: string;
+  /** Font size in canvas pixel units (before per-layer scale). */
+  fontSize: number;
+  /** 'left' | 'center' | 'right'. Single-line for v1, so primarily about anchor. */
+  align: 'left' | 'center' | 'right';
+  /** Tag for analytics / future picker differentiation. 'plain' = typed text;
+   *  'sticker' = picked from emoji picker. Both render identically. */
+  variant: 'plain' | 'sticker';
+}
+
+export type CollageLayerData = ImageLayerData | TextLayerData;
+
+export type CanvasAspect = '1:1' | '4:5' | '3:4' | '16:9' | '9:16';
 
 // ─── Export Options ──────────────────────────────────────────────────────────
 

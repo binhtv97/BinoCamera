@@ -18,6 +18,22 @@ import { useSettings } from './use-settings';
 //
 // Backward-compat: calling `exportImage(uri)` with no adjustments still works
 // (legacy path — copies bytes through cache then saves).
+//
+// Share-out: `afterSave` runs between `MediaLibrary.saveToLibraryAsync` and
+// the cache cleanup, giving callers a window where the graded JPEG is still
+// on disk + already in the user's Photos library. Use it to trigger an iOS
+// share sheet. Cleanup waits for the callback to resolve.
+
+export interface ExportOptions {
+  /**
+   * Optional callback invoked AFTER the file has been saved to the Photos
+   * library but BEFORE the cache cleanup runs. The savedUri is a valid
+   * `file://...` path the callback may use for further IO (e.g. Share API).
+   * Cleanup waits for this to resolve, so the file is guaranteed to exist
+   * for the duration of the callback.
+   */
+  afterSave?: (savedUri: string) => Promise<void> | void;
+}
 
 export function useExport() {
   const [isExporting, setIsExporting] = useState(false);
@@ -26,7 +42,11 @@ export function useExport() {
   const settings = useSettings();
 
   const exportImage = useCallback(
-    async (uri: string, adjustments?: ImageAdjustments): Promise<boolean> => {
+    async (
+      uri: string,
+      adjustments?: ImageAdjustments,
+      options: ExportOptions = {},
+    ): Promise<boolean> => {
       setExportError(null);
       setExportSuccess(false);
       setIsExporting(true);
@@ -70,9 +90,26 @@ export function useExport() {
 
         await MediaLibrary.saveToLibraryAsync(saveCandidatePath);
         setExportSuccess(true);
+
+        // afterSave hook runs while saveCandidatePath is still on disk — Share
+        // sheet, upload to another service, etc. Errors are swallowed: the
+        // photo IS already in the library, so the export is a success even if
+        // the share leg fails. Caller's onShare callback handles its own UI.
+        if (options.afterSave) {
+          try {
+            await options.afterSave(saveCandidatePath);
+          } catch (afterErr) {
+            // eslint-disable-next-line no-console
+            console.warn('[useExport] afterSave hook failed:', afterErr);
+          }
+        }
+
         return true;
       } catch (e) {
-        setExportError('Failed to save image.');
+        const msg = e instanceof Error ? e.message : 'Failed to save image.';
+        // eslint-disable-next-line no-console
+        console.warn('[useExport] export error:', msg);
+        setExportError(msg);
         return false;
       } finally {
         // Best-effort cleanup of cache intermediates (never delete final

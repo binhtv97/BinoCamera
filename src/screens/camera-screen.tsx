@@ -57,19 +57,47 @@ export function CameraScreen(): React.ReactElement {
   const controls = useCameraControls();
   const device = useCameraDevice(controls.position);
 
+  // PHASE-01-AUDIT (temp): log device caps once per device change so we can
+  // record zoomLensSwitchFactors / minZoom / maxZoom on real hardware.
+  // Gated under __DEV__ so release builds stay silent (Metro-only diagnostic).
+  React.useEffect(() => {
+    if (!__DEV__) return;
+    if (device == null) return;
+    // eslint-disable-next-line no-console
+    console.log(
+      `[lens-audit] position=${controls.position} ` +
+        JSON.stringify({
+          id: device.id,
+          name: device.localizedName,
+          isVirtual: device.isVirtualDevice,
+          physicalCount: device.physicalDevices?.length ?? 0,
+          minZoom: device.minZoom,
+          maxZoom: device.maxZoom,
+          switchFactors: device.zoomLensSwitchFactors ?? [],
+        }),
+    );
+  }, [device, controls.position]);
+
   const [stage, setStage] = React.useState<CameraStage>(() =>
     stageFromStatus(status),
   );
   const [isRequesting, setIsRequesting] = React.useState(false);
 
-  // Favorites-only filter; strip surfaces "no favorites yet" empty state.
-  const filteredPresets = React.useMemo(
-    () =>
-      settings.favoritesOnly
-        ? presetsState.favoritePresets
-        : presetsState.presets,
-    [settings.favoritesOnly, presetsState.presets, presetsState.favoritePresets],
-  );
+  // Favorites + category filter composed AND. Strip surfaces empty-state
+  // when the combination yields nothing (e.g. "favorites only" with no
+  // favourites in the active category).
+  const filteredPresets = React.useMemo(() => {
+    const base = settings.favoritesOnly
+      ? presetsState.favoritePresets
+      : presetsState.presets;
+    if (settings.activeCategory === 'all') return base;
+    return base.filter((p) => p.category === settings.activeCategory);
+  }, [
+    settings.favoritesOnly,
+    settings.activeCategory,
+    presetsState.presets,
+    presetsState.favoritePresets,
+  ]);
 
   const filter = useCameraFilter({ presets: filteredPresets });
   const { selectedPreset, setSelectedPreset, colorMatrix, mirrorPreview, frameProcessor } = filter;
@@ -140,19 +168,34 @@ export function CameraScreen(): React.ReactElement {
     setStage(stageFromStatus(status));
   }, [status]);
 
-  // Mid-session revoke (@SEC §7 / H2).
+  // Mid-session revoke (@SEC §7 / H2) + background-mid-record stop.
+  //
+  // PERF: previously this effect's dependency array was `[recorder]`. The
+  // `recorder` object's identity changes every React render of the screen,
+  // including the 1Hz-now-(was-20Hz) `elapsedMs` tick during recording.
+  // Each identity flip re-ran the effect → `AppState.removeEventListener` +
+  // `addEventListener` 20× per second during recording. Bridge churn was
+  // measurable in Instruments under Recording sessions.
+  //
+  // Fix: stash the latest recorder fields in a ref, depend on an empty array
+  // so the listener is registered exactly ONCE for the screen's lifetime.
+  // The listener reads from the ref so it always sees fresh values.
+  const recorderRef = React.useRef(recorder);
+  recorderRef.current = recorder;
+
   React.useEffect(() => {
     const onChange = (next: AppStateStatus) => {
       if (next === 'active') setStage(stageFromStatus(VisionCamera.cameraPermissionStatus));
       // Backgrounding mid-record: stop the recorder so it finalizes the file
       // rather than leaving a half-written .mov on disk.
-      if (next !== 'active' && recorder.recordingState === 'recording') {
-        recorder.stopRecording().catch(() => {});
+      const r = recorderRef.current;
+      if (next !== 'active' && r.recordingState === 'recording') {
+        r.stopRecording().catch(() => {});
       }
     };
     const sub = AppState.addEventListener('change', onChange);
     return () => sub.remove();
-  }, [recorder]);
+  }, []);
 
   const handleRequest = React.useCallback(async () => {
     if (isRequesting) return;

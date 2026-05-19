@@ -19,7 +19,7 @@
 // Single-flight via useRef — double-tapping the record button cannot start
 // two recordings or stop a non-existent one.
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as FileSystem from 'expo-file-system';
 import * as MediaLibrary from 'expo-media-library';
 import {
@@ -33,6 +33,7 @@ import {
   onGradeProgress,
 } from '../../modules/expo-bino-video-filter/src';
 import { buildColorMatrix } from '../services/colorMatrix';
+import { ensureAdjustments } from '../services/adjustments-normalizer';
 import { mark, MARKS } from '../services/perf-marks';
 import type { ImageAdjustments } from '../types';
 
@@ -112,11 +113,19 @@ export function useCameraRecorder({
 }: UseCameraRecorderInput): UseCameraRecorder {
   // Output config — FHD 16:9 baseline. fileType 'mov' (iOS default; Android
   // ignores). Bitrate left to system pick (h265 negotiated by codec layer).
-  const videoOutput = useVideoOutput({
-    targetResolution: CommonResolutions.FHD_16_9,
-    enableAudio: micGranted,
-    fileType: 'mov',
-  });
+  // Memoised on `micGranted` so identity only changes the once-per-session
+  // moment mic permission flips false→true. Without memo, every render
+  // produced a new config object — risk of a future vision-camera version
+  // dropping its deep-compare and reconfiguring the session each frame.
+  const videoOutputConfig = useMemo(
+    () => ({
+      targetResolution: CommonResolutions.FHD_16_9,
+      enableAudio: micGranted,
+      fileType: 'mov' as const,
+    }),
+    [micGranted],
+  );
+  const videoOutput = useVideoOutput(videoOutputConfig);
 
   const [recordingState, setRecordingState] = useState<RecordingState>('idle');
   const [elapsedMs, setElapsedMs] = useState<number>(0);
@@ -127,12 +136,18 @@ export function useCameraRecorder({
   const inFlight = useRef(false);
   const recorderRef = useRef<Recorder | null>(null);
   const startedAt = useRef<number | null>(null);
-  const timerHandle = useRef<ReturnType<typeof setInterval> | null>(null);
+  // setTimeout (NOT setInterval) — we re-schedule for the next exact second
+  // boundary so each tick produces a real MM:SS change. Previously the timer
+  // ran at 20Hz (every 50ms) which fired setState 20× per second to display
+  // a string that only changes 1× per second — 19 wasted renders per second.
+  // Each of those renders re-created the `recorder` object identity, which
+  // cascaded into the AppState listener effect re-running (see camera-screen).
+  const timerHandle = useRef<ReturnType<typeof setTimeout> | null>(null);
   const adjustmentsSnapshot = useRef<ImageAdjustments | null>(null);
 
   const clearTimer = useCallback(() => {
     if (timerHandle.current != null) {
-      clearInterval(timerHandle.current);
+      clearTimeout(timerHandle.current);
       timerHandle.current = null;
     }
   }, []);
@@ -158,21 +173,46 @@ export function useCameraRecorder({
   const handleFinished = useCallback(
     (rawPath: string) => {
       (async () => {
-        const adj = adjustmentsSnapshot.current ?? adjustments;
+        // Final defensive normalization right before the native call. The
+        // snapshot was already taken at startRecording time, but routing it
+        // through `ensureAdjustments` here gives the native AVFoundation
+        // pipeline a single, hard-validated entry: toneCurve is guaranteed
+        // length 4, HSL arrays length 8, split-tone hues wrapped to [0,360),
+        // all scalars finite + clamped. Without this gate a malformed
+        // future preset could pass arbitrary-length arrays into native code.
+        const adj = ensureAdjustments(
+          adjustmentsSnapshot.current ?? adjustments,
+          'gradeVideo',
+        );
         let savedPath = rawPath;
         try {
           setRecordingState('processing');
           setProcessProgress(0);
           // Subscribe before invoking native — events may fire eagerly.
-          const sub = onGradeProgress((p) => setProcessProgress(p));
+          //
+          // PERF: native AVFoundation fires progress at roughly per-frame
+          // rate (~30 Hz on a 30fps source), so a 30s clip emits ~900
+          // events. The UI only renders integer percentages (101 unique
+          // values across the full range), so we quantize to integer pct
+          // and skip setState when the displayed value wouldn't change.
+          // Drops React renders during processing from ~900 to ≤100.
+          let lastPct = -1;
+          const sub = onGradeProgress((p) => {
+            const pct = Math.round(Math.max(0, Math.min(1, p)) * 100);
+            if (pct === lastPct) return;
+            lastPct = pct;
+            setProcessProgress(p);
+          });
           let gradedPath: string;
           try {
             mark(MARKS.VIDEO_PROCESS_START);
             const matrix = buildColorMatrix(adj);
             // v1.3 — tone curve + split toning baked into video. HSL bands
             // are skipped natively (no built-in CI filter; deferred to v1.4).
-            const tcX = adj.toneCurve?.map((p) => p.input) ?? undefined;
-            const tcY = adj.toneCurve?.map((p) => p.output) ?? undefined;
+            // toneCurve guaranteed length 4 by ensureAdjustments above —
+            // safe to .map without the prior `?? undefined` fallback.
+            const tcX = adj.toneCurve!.map((p) => p.input);
+            const tcY = adj.toneCurve!.map((p) => p.output);
             const shadowTint = splitToneTint(
               adj.splitToneShadowHue,
               adj.splitToneShadowSat,
@@ -250,11 +290,20 @@ export function useCameraRecorder({
 
       startedAt.current = Date.now();
       setElapsedMs(0);
-      timerHandle.current = setInterval(() => {
-        if (startedAt.current != null) {
+      // Schedule the next tick at the *next exact second boundary* relative
+      // to startedAt. This produces exactly 1 setState per displayed-second
+      // change instead of 20× per second of constant churn.
+      const scheduleNextTick = () => {
+        if (startedAt.current == null) return;
+        const elapsed = Date.now() - startedAt.current;
+        const msToNextSecond = 1000 - (elapsed % 1000);
+        timerHandle.current = setTimeout(() => {
+          if (startedAt.current == null) return;
           setElapsedMs(Date.now() - startedAt.current);
-        }
-      }, 50);
+          scheduleNextTick();
+        }, msToNextSecond);
+      };
+      scheduleNextTick();
       setRecordingState('recording');
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'Could not start recording.';

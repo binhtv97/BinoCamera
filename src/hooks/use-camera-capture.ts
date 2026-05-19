@@ -68,6 +68,17 @@ export interface UseCameraCapture {
   clearLastCapture: () => void;
 }
 
+// Hoisted to module scope so the config has a stable identity across renders.
+// vision-camera v5 deep-compares the config and won't reconfigure the session
+// when contents are unchanged, but a stable reference is the cleanest contract
+// and removes any risk of a future library version triggering a session
+// rebuild on every JS re-render (which would cause black-flicker on the
+// preview).
+const PHOTO_OUTPUT_CONFIG = {
+  containerFormat: 'jpeg',
+  qualityPrioritization: 'quality',
+} as const;
+
 export function useCameraCapture({
   colorMatrix,
   selectedPresetId,
@@ -78,10 +89,7 @@ export function useCameraCapture({
   // JPEG container so the source has native iOS EXIF (datetime, camera, lens,
   // exposure) intact for piexif to read. 'quality' prioritization preserves
   // detail for the Skia decode + grade path.
-  const photoOutput = usePhotoOutput({
-    containerFormat: 'jpeg',
-    qualityPrioritization: 'quality',
-  });
+  const photoOutput = usePhotoOutput(PHOTO_OUTPUT_CONFIG);
 
   const [isCapturing, setIsCapturing] = useState(false);
   const [lastCaptureUri, setLastCaptureUri] = useState<string | null>(null);

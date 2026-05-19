@@ -20,6 +20,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { TIMING } from '../../constants/theme';
 import { useReduceMotion } from '../../hooks/use-reduce-motion';
+import { tapLight } from '../../services/haptics';
 import {
   sliderStyles,
   THUMB_SIZE,
@@ -87,6 +88,7 @@ export function AdjustmentSlider({
   );
 
   const resetToDefault = useCallback(() => {
+    tapLight();
     dragValue.value = defaultValue;
     onValueCommit(defaultValue);
   }, [defaultValue, dragValue, onValueCommit]);

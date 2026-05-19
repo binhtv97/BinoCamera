@@ -59,8 +59,11 @@ export interface UseCameraFilter {
 
 // Default = Portra 400 (NOT identity) so the user immediately sees the filter
 // working on first launch. Plan.md §1 calls Portra out by name.
+// Fallback chain: kodak_portra → first builtin (anything but identity is fine).
+// We deliberately avoid hardcoded indices like FILM_PRESETS[1] — those break
+// silently if preset ordering changes.
 const DEFAULT_PRESET: FilmPreset =
-  FILM_PRESETS.find((p) => p.id === 'kodak_portra') ?? FILM_PRESETS[1];
+  FILM_PRESETS.find((p) => p.id === 'kodak_portra') ?? FILM_PRESETS[0];
 
 // Sample frame timings 1-in-N to keep marker overhead from dominating the
 // measurement. At 30fps, N=30 = once per second.

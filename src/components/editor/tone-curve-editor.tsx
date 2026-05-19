@@ -92,13 +92,21 @@ export const ToneCurveEditor = React.memo(function ToneCurveEditor({
     ax3.value = toX(initial[3].input); ay3.value = toY(initial[3].output);
   }, [initial, ax0, ay0, ax1, ay1, ax2, ay2, ax3, ay3]);
 
-  // Curve path: single derived value, recomputed on UI thread when any
-  // anchor moves. PathBuilder allocs are unavoidable; this is the only
-  // per-frame allocation.
+  // Curve path: single Skia.Path REUSED across frames via `reset()`. The
+  // previous version `Skia.Path.Make()`'d a new path each derivation — over
+  // a 5s drag at UI-frame rate that's 150+ host objects holding native
+  // memory. The header comment claimed reuse but the code didn't actually
+  // do it. Now it does: one Path for the component's lifetime, reset on
+  // each derivation.
+  const pathRef = useRef<ReturnType<typeof Skia.Path.Make> | null>(null);
+  if (pathRef.current === null) {
+    pathRef.current = Skia.Path.Make();
+  }
   const path = useDerivedValue(() => {
     const px = [ax0.value, ax1.value, ax2.value, ax3.value];
     const py = [ay0.value, ay1.value, ay2.value, ay3.value];
-    const p = Skia.Path.Make();
+    const p = pathRef.current!;
+    p.reset();
     p.moveTo(px[0], py[0]);
     for (let i = 0; i < 3; i++) {
       const x0 = px[i], y0 = py[i];
@@ -108,6 +116,14 @@ export const ToneCurveEditor = React.memo(function ToneCurveEditor({
     }
     return p;
   });
+
+  // Dispose the reused path when the curve editor unmounts.
+  React.useEffect(() => {
+    return () => {
+      pathRef.current?.dispose?.();
+      pathRef.current = null;
+    };
+  }, []);
 
   // Commit on gesture end. Held in a ref so the gesture closure doesn't
   // depend on changing state.

@@ -6,10 +6,25 @@
 // are exposed for v1.2 when the Editor sliders ship and let users author new
 // presets. v1.1 callers should not invoke saveCustom / deleteCustom — there
 // is no UI affordance for "create from scratch" yet.
+//
+// SINGLETON via React Context — `<PresetsProvider>` (wired in App.tsx) owns
+// the single source-of-truth state. All callers go through `usePresets()`
+// which reads from context. Previously every caller mounted its own state +
+// AsyncStorage load, so saving a custom preset in the Editor never appeared
+// in the Camera's preset strip until the app was restarted (camera-screen
+// stayed mounted under the Editor/Settings modals, so its hook instance
+// kept its stale `customPresets` state). Going singleton fixes that.
 
-import { useCallback, useEffect, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
 import { FILM_PRESETS } from '../constants/presets';
-import { DEFAULT_ADJUSTMENTS } from '../constants/defaults';
 import {
   loadFavorites,
   saveFavorites,
@@ -19,16 +34,12 @@ import {
 } from '../services/preset-storage';
 import type { FilmPreset } from '../types';
 
-// v1.3 — schema migration for previously-stored custom presets that pre-date
-// Split Toning / HSL / Tone Curve fields. Spread defaults under the stored
-// adjustments so missing fields hydrate to identity.
-function hydratePreset(p: FilmPreset): FilmPreset {
-  return {
-    ...p,
-    category: p.category ?? 'classic',
-    adjustments: { ...DEFAULT_ADJUSTMENTS, ...p.adjustments },
-  };
-}
+// NOTE: schema migration for older stored presets (missing v1.3 split-tone /
+// HSL / tone-curve fields) used to live here as `hydratePreset`. It's been
+// moved to `preset-storage.repairPreset` which now uses the shared
+// `adjustments-normalizer` — so storage is the single chokepoint for the
+// shape invariant. Consumers of `loadCustomPresets()` get fully-shaped
+// FilmPreset records, no further hydration needed.
 
 export interface UsePresets {
   /** Builtins first, then customs. */
@@ -49,7 +60,8 @@ export interface UsePresets {
   deleteCustom: (presetId: string) => Promise<void>;
 }
 
-export function usePresets(): UsePresets {
+// ── Internal hook: actual state + IO. Called exactly once, inside Provider. ──
+function usePresetsState(): UsePresets {
   const [customPresets, setCustomPresets] = useState<FilmPreset[]>([]);
   const [favorites, setFavorites] = useState<string[]>([]);
   const [isReady, setIsReady] = useState(false);
@@ -61,7 +73,7 @@ export function usePresets(): UsePresets {
       .then(([favs, customs]) => {
         if (cancelled) return;
         setFavorites(favs);
-        setCustomPresets(customs.map(hydratePreset));
+        setCustomPresets(customs);
         setIsReady(true);
       })
       .catch((e) => {
@@ -74,7 +86,18 @@ export function usePresets(): UsePresets {
     };
   }, []);
 
-  const presets: FilmPreset[] = [...FILM_PRESETS, ...customPresets];
+  // Memoise derived arrays so callers' downstream useMemo cache hits.
+  // Previously these allocated a fresh array each render which defeated
+  // every consumer's memoization (camera-screen.filteredPresets etc.).
+  const presets = useMemo<FilmPreset[]>(
+    () => [...FILM_PRESETS, ...customPresets],
+    [customPresets],
+  );
+
+  const favoritePresets = useMemo<FilmPreset[]>(
+    () => presets.filter((p) => favorites.includes(p.id)),
+    [presets, favorites],
+  );
 
   const isFavorite = useCallback(
     (presetId: string) => favorites.includes(presetId),
@@ -85,8 +108,6 @@ export function usePresets(): UsePresets {
     (presetId: string) => customPresets.some((p) => p.id === presetId),
     [customPresets],
   );
-
-  const favoritePresets = presets.filter((p) => favorites.includes(p.id));
 
   const toggleFavorite = useCallback((presetId: string) => {
     setFavorites((current) => {
@@ -102,7 +123,7 @@ export function usePresets(): UsePresets {
   const saveCustom = useCallback(async (preset: FilmPreset) => {
     await saveCustomPreset(preset);
     const refreshed = await loadCustomPresets();
-    setCustomPresets(refreshed.map(hydratePreset));
+    setCustomPresets(refreshed);
   }, []);
 
   const deleteCustom = useCallback(async (presetId: string) => {
@@ -117,15 +138,59 @@ export function usePresets(): UsePresets {
     });
   }, []);
 
-  return {
-    presets,
-    favoritePresets,
-    favorites,
-    isReady,
-    toggleFavorite,
-    isFavorite,
-    isCustom,
-    saveCustom,
-    deleteCustom,
-  };
+  // Memoise the whole context value so context consumers only re-run effects
+  // when an actual field changes (not every state set).
+  return useMemo<UsePresets>(
+    () => ({
+      presets,
+      favoritePresets,
+      favorites,
+      isReady,
+      toggleFavorite,
+      isFavorite,
+      isCustom,
+      saveCustom,
+      deleteCustom,
+    }),
+    [
+      presets,
+      favoritePresets,
+      favorites,
+      isReady,
+      toggleFavorite,
+      isFavorite,
+      isCustom,
+      saveCustom,
+      deleteCustom,
+    ],
+  );
+}
+
+// ── Context plumbing ────────────────────────────────────────────────────────
+
+const PresetsContext = createContext<UsePresets | null>(null);
+
+export function PresetsProvider({
+  children,
+}: {
+  children: ReactNode;
+}): React.ReactElement {
+  const value = usePresetsState();
+  // Use React.createElement directly so this file stays .ts (no JSX), keeping
+  // existing `from '../hooks/use-presets'` import paths and tsconfig untouched.
+  return React.createElement(
+    PresetsContext.Provider,
+    { value },
+    children,
+  );
+}
+
+export function usePresets(): UsePresets {
+  const ctx = useContext(PresetsContext);
+  if (ctx == null) {
+    throw new Error(
+      'usePresets must be used inside <PresetsProvider> (see App.tsx).',
+    );
+  }
+  return ctx;
 }

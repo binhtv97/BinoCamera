@@ -19,7 +19,12 @@ interface Props {
   onSelect: (preset: FilmPreset) => void;
 }
 
-export function EditorPresetList({
+// Memoised — the editor host re-renders ~10× per second during slider drags
+// (liveAdjustments ticks). Without memo, all 28 preset cells reconcile on
+// every tick even though the preset list and active id never change mid-
+// drag. Props are simple (array ref + string + callback), so shallow equality
+// is exactly the right check.
+export const EditorPresetList = React.memo(function EditorPresetList({
   presets,
   activePresetId,
   onSelect,
@@ -58,7 +63,7 @@ export function EditorPresetList({
       })}
     </ScrollView>
   );
-}
+});
 
 const styles = StyleSheet.create({
   strip: {

@@ -63,7 +63,19 @@ function hslLumOff(v: number): number {
   return v * HSL_LUM_RANGE;
 }
 
-function pad8(arr: number[] | undefined): number[] {
+// Input invariant: `arr` is exactly 8 numbers (guaranteed by
+// `adjustments-normalizer.ts`). The legacy lenient version pad/truncated
+// silently which hid corrupted shapes from upstream — now we assert in dev
+// so regressions are loud, and fall back defensively in release.
+function take8(arr: number[] | undefined): number[] {
+  if (arr != null && arr.length === 8) return arr;
+  if (__DEV__) {
+    // eslint-disable-next-line no-console
+    console.warn(
+      '[color-shader-uniforms] HSL array shape violation — expected length 8, got',
+      arr == null ? 'undefined' : arr.length,
+    );
+  }
   if (arr == null) return [...IDENTITY_HSL];
   if (arr.length >= 8) return arr.slice(0, 8);
   return [...arr, ...IDENTITY_HSL.slice(arr.length)];
@@ -94,12 +106,25 @@ function hueSatToTint(
   return [r, g, b, amount];
 }
 
+// Input invariant: `curve` is exactly 4 anchors (guaranteed by
+// `adjustments-normalizer.ts`). Dev-time warn on shape violation; release
+// builds fall back to identity defensively.
 function vec4Curve(
   curve: ImageAdjustments['toneCurve'],
   axis: 'input' | 'output',
 ): [number, number, number, number] {
-  const c = (curve != null && curve.length === 4) ? curve : IDENTITY_TONE_CURVE;
-  return [c[0][axis], c[1][axis], c[2][axis], c[3][axis]];
+  if (curve == null || curve.length !== 4) {
+    if (__DEV__) {
+      // eslint-disable-next-line no-console
+      console.warn(
+        '[color-shader-uniforms] toneCurve shape violation — expected length 4, got',
+        curve == null ? 'undefined' : curve.length,
+      );
+    }
+    const c = IDENTITY_TONE_CURVE;
+    return [c[0][axis], c[1][axis], c[2][axis], c[3][axis]];
+  }
+  return [curve[0][axis], curve[1][axis], curve[2][axis], curve[3][axis]];
 }
 
 /**
@@ -110,9 +135,9 @@ export function buildColorUniforms(adj: ImageAdjustments): ColorShaderUniforms {
   // 1. ColorMatrix from existing builder (20 floats, row-major 4x5).
   const m = buildColorMatrix(adj);
 
-  const hue = pad8(adj.hslHueShifts);
-  const sat = pad8(adj.hslSaturations);
-  const lum = pad8(adj.hslLuminances);
+  const hue = take8(adj.hslHueShifts);
+  const sat = take8(adj.hslSaturations);
+  const lum = take8(adj.hslLuminances);
 
   const shadowTint = hueSatToTint(adj.splitToneShadowHue, adj.splitToneShadowSat);
   const highlightTint = hueSatToTint(

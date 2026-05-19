@@ -18,6 +18,7 @@ import type { CameraPositionUI, CaptureMode, FocusPoint } from '../../hooks/use-
 import type { RecordingState } from '../../hooks/use-camera-recorder';
 import { TopBar } from './top-bar';
 import { PresetStrip } from './preset-strip';
+import { PresetCategoryTabs } from '../presets/preset-category-tabs';
 import { ShutterButton } from './shutter-button';
 import { VideoShutterButton } from './video-shutter-button';
 import { LastPhotoThumb } from './last-photo-thumb';
@@ -181,6 +182,9 @@ export function CameraViewfinder(props: Props): React.ReactElement {
       </DimBlock>
 
       <DimBlock disabled={chromeDisabled}>
+        <View style={styles.categoryTabsWrap} pointerEvents="box-none">
+          <PresetCategoryTabs variant="overlay" />
+        </View>
         <PresetStrip
           presets={props.presets} selectedPreset={props.selectedPreset}
           onSelect={props.onSelectPreset} isFavorite={props.isFavoritePreset}
@@ -228,5 +232,13 @@ const styles = StyleSheet.create({
   },
   dimmed: {
     opacity: 0.4,
+  },
+  // Sits just above the preset strip (strip is bottom: 124, height 110 ⇒
+  // top at 234 from bottom). Tabs themselves are ~34pt tall.
+  categoryTabsWrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 234,
   },
 });

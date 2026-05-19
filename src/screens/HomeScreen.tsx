@@ -6,10 +6,14 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   Alert,
+  Modal,
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useImagePicker } from '../hooks/useImagePicker';
+import { useMultiImagePicker } from '../hooks/useMultiImagePicker';
+import { useSettings } from '../hooks/use-settings';
+import { OnboardingScreen } from './onboarding-screen';
 import { RootStackParamList } from '../types';
 import { COLORS, SPACING, BORDER_RADIUS } from '../constants/theme';
 
@@ -25,6 +29,19 @@ type NavigationProp = NativeStackNavigationProp<RootStackParamList, 'Home'>;
 export function HomeScreen() {
   const navigation = useNavigation<NavigationProp>();
   const { pickImage, isLoading, error } = useImagePicker();
+  const {
+    pickImages: pickMultiple,
+    isLoading: isLoadingMulti,
+    error: multiError,
+  } = useMultiImagePicker();
+  const { isReady: settingsReady, onboardingComplete } = useSettings();
+
+  // Show onboarding overlay on first launch — gated on settingsReady so the
+  // default `onboardingComplete=false` doesn't flash before AsyncStorage
+  // resolves with the user's real (possibly already-completed) state.
+  const [onboardingDismissed, setOnboardingDismissed] = React.useState(false);
+  const showOnboarding =
+    settingsReady && !onboardingComplete && !onboardingDismissed;
 
   const handleCapture = () => {
     navigation.navigate('Camera');
@@ -37,6 +54,22 @@ export function HomeScreen() {
     } else if (error) {
       Alert.alert('Error', error);
     }
+  };
+
+  const handleCompose = async () => {
+    const picked = await pickMultiple({ selectionLimit: 9 });
+    if (picked.length === 0) {
+      if (multiError) Alert.alert('Error', multiError);
+      return;
+    }
+    if (picked.length < 2) {
+      Alert.alert(
+        'Pick at least 2 photos',
+        'Compose mode arranges multiple photos on a canvas.',
+      );
+      return;
+    }
+    navigation.navigate('Collage', { imageUris: picked.map((p) => p.uri) });
   };
 
   return (
@@ -93,7 +126,35 @@ export function HomeScreen() {
         )}
       </TouchableOpacity>
 
-      <Text style={styles.hint}>Shoot live or grade an existing photo</Text>
+      {/* Tertiary CTA — multi-image collage composer */}
+      <TouchableOpacity
+        style={styles.tertiaryButton}
+        onPress={handleCompose}
+        activeOpacity={0.8}
+        disabled={isLoadingMulti}
+        accessibilityRole="button"
+        accessibilityLabel="Compose"
+        accessibilityHint="Picks multiple photos and opens the collage composer"
+      >
+        {isLoadingMulti ? (
+          <ActivityIndicator color={COLORS.accent} />
+        ) : (
+          <Text style={styles.tertiaryText}>Compose</Text>
+        )}
+      </TouchableOpacity>
+
+      <Text style={styles.hint}>
+        Shoot, grade an existing photo, or compose a collage
+      </Text>
+
+      <Modal
+        visible={showOnboarding}
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={() => setOnboardingDismissed(true)}
+      >
+        <OnboardingScreen onDone={() => setOnboardingDismissed(true)} />
+      </Modal>
     </View>
   );
 }
@@ -167,6 +228,21 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '500',
     letterSpacing: 1,
+  },
+  tertiaryButton: {
+    backgroundColor: 'transparent',
+    paddingVertical: SPACING.sm,
+    paddingHorizontal: SPACING.xl,
+    borderRadius: BORDER_RADIUS.full,
+    minWidth: 220,
+    alignItems: 'center',
+    marginTop: SPACING.sm,
+  },
+  tertiaryText: {
+    color: COLORS.accent,
+    fontSize: 13,
+    fontWeight: '500',
+    letterSpacing: 2,
   },
   hint: {
     marginTop: SPACING.md,

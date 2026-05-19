@@ -45,7 +45,13 @@ function clampPct(p: number | undefined): number {
   return Math.max(0, Math.min(100, Math.round(p * 100)));
 }
 
-export function RecordingIndicator({
+// Memoised — CameraScreen / CameraViewfinder pass through props that change
+// less frequently than the parent re-renders (now that the recorder timer is
+// 1Hz aligned, elapsedMs changes once per second; the recordingState changes
+// only at lifecycle transitions). Without memo, every parent reconcile —
+// including every preset switch, zoom, focus tap — caused this component to
+// reconcile its Reanimated subtree which is wasted work.
+export const RecordingIndicator = React.memo(function RecordingIndicator({
   visible,
   state,
   elapsedMs,
@@ -140,7 +146,7 @@ export function RecordingIndicator({
       <Text style={styles.timer}>{elapsedLabel}</Text>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   container: {
